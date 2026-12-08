@@ -628,25 +628,65 @@
     syncFloatingTimer();
   }
 
+  const restAudio = { context: null };
+
+  // "ambient" fa mescolare il beep con la musica (Spotify) invece di metterla in pausa.
+  function setAmbientAudio() {
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = "ambient";
+    } catch (error) { /* non supportato */ }
+  }
+
+  function unlockAudio() {
+    try {
+      setAmbientAudio();
+      const Context = window.AudioContext || window.webkitAudioContext;
+      if (Context && !restAudio.context) restAudio.context = new Context();
+      if (restAudio.context && restAudio.context.state !== "running") restAudio.context.resume();
+    } catch (error) { /* audio non disponibile */ }
+  }
+  function notifyRestFinished(name) {
+    if (!document.hidden || !("Notification" in window) || Notification.permission !== "granted") return;
+    const options = { body: name ? `Prossima serie: ${name}` : "Prossima serie", tag: "rest-timer", renotify: true, icon: "assets/icon-192.png" };
+    if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+      navigator.serviceWorker.ready.then((registration) => registration.showNotification("Recupero finito", options)).catch(() => {});
+    } else {
+      new Notification("Recupero finito", options);
+    }
+  }
+
+  function askNotificationPermission() {
+    if (!("Notification" in window) || Notification.permission !== "default") return;
+    if (localStorage.getItem("allenamento-notifiche-chieste")) return;
+    localStorage.setItem("allenamento-notifiche-chieste", "1");
+    try { Notification.requestPermission(); } catch (error) { /* non supportato */ }
+  }
+
+  function tickRestTimer(timerState) {
+    if (!timerState.running) return;
+    timerState.remaining = Math.max(0, Math.ceil((timerState.endsAt - Date.now()) / 1000));
+    if (!timerState.remaining) {
+      window.clearInterval(timerState.interval);
+      timerState.running = false;
+      timerState.finished = true;
+      timerState.finishedAt = Date.now();
+      window.setTimeout(syncFloatingTimer, 8100);
+      alertRestFinished();
+      notifyRestFinished(timerState.name);
+      if (selectedRestTimer && selectedRestTimer.key !== timerState.key && activeSheet) restTimerState = null;
+    }
+    updateRestTimerUI();
+  }
+
   function startRestTimer(timerState) {
     timerState.running = true;
     timerState.finished = false;
     timerState.endsAt = Date.now() + timerState.remaining * 1000;
-    timerState.interval = window.setInterval(() => {
-      timerState.remaining = Math.max(0, Math.ceil((timerState.endsAt - Date.now()) / 1000));
-      if (!timerState.remaining) {
-        window.clearInterval(timerState.interval);
-        timerState.running = false;
-        timerState.finished = true;
-        timerState.finishedAt = Date.now();
-        window.setTimeout(syncFloatingTimer, 8100);
-        alertRestFinished();
-        if (selectedRestTimer && selectedRestTimer.key !== timerState.key && activeSheet) restTimerState = null;
-      }
-      updateRestTimerUI();
-    }, 250);
+    if (timerState.interval) window.clearInterval(timerState.interval);
+    timerState.interval = window.setInterval(() => tickRestTimer(timerState), 250);
+    unlockAudio();
+    askNotificationPermission();
   }
-
   function selectRestTimer(plan, day, exercise) {
     const duration = parseRestSeconds(exercise.rest);
     const key = `${plan.id}:${day.id}:${exercise.id}`;
@@ -722,23 +762,26 @@
   function alertRestFinished() {
     try {
       if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
-      const Context = window.AudioContext || window.webkitAudioContext;
-      if (!Context) return;
-      const audio = new Context();
-      const oscillator = audio.createOscillator();
-      const gain = audio.createGain();
-      oscillator.frequency.value = 880;
-      gain.gain.value = 0.15;
-      oscillator.connect(gain);
-      gain.connect(audio.destination);
-      oscillator.start();
-      oscillator.stop(audio.currentTime + 0.35);
-      oscillator.onended = () => audio.close();
+      unlockAudio();
+      const audio = restAudio.context;
+      if (!audio) return;
+      [0, 0.34, 0.68].forEach((offset) => {
+        const oscillator = audio.createOscillator();
+        const gain = audio.createGain();
+        const start = audio.currentTime + offset;
+        oscillator.frequency.value = 880;
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.25, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
+        oscillator.connect(gain);
+        gain.connect(audio.destination);
+        oscillator.start(start);
+        oscillator.stop(start + 0.25);
+      });
     } catch (error) {
       console.error("Avviso di fine recupero non riuscito:", error);
     }
   }
-
   let activeSheet = null;
   let healthSheet = null;
 
@@ -1547,6 +1590,8 @@
       node("h1", "page-title", "Riepilogo"),
       node("p", "home-salutation", `${greeting}, Marco`));
     view.append(homeHeading);
+    const weekCard = node("section", "week-card");
+    view.append(weekCard);
     const dayStates = plan.days.map((day, index) => ({ day, index, item: progress.days[index] }));
     const upcoming = dayStates.find(({ item }) => item.total > item.completed);
     const health = ensureHealth();
@@ -1615,7 +1660,32 @@
         ? "Settimana completata. Ottimo lavoro! Recupera bene."
         : "Nessun esercizio programmato per questa settimana."));
     }
-    view.append(hero);
+    const trained = trainedDates();
+    const base = shiftDays(mondayOf(new Date()), homeWeekOffset * 7);
+    const stripHead = node("div", "week-strip-head");
+    const stripPrev = button("‹", "icon-button", () => { homeWeekOffset -= 1; renderHome(); });
+    stripPrev.setAttribute("aria-label", "Settimana precedente");
+    const stripNext = button("›", "icon-button", () => { homeWeekOffset += 1; renderHome(); });
+    stripNext.setAttribute("aria-label", "Settimana successiva");
+    stripNext.disabled = homeWeekOffset >= 0;
+    stripHead.append(stripPrev, node("strong", "",
+      homeWeekOffset === 0 ? "Questa settimana" : homeWeekOffset === -1 ? "Settimana scorsa" : `${-homeWeekOffset} settimane fa`), stripNext);
+    const stripDays = node("div", "week-strip-days");
+    const todayKey = dateKey();
+    let doneCount = 0;
+    ["Lu", "Ma", "Me", "Gi", "Ve", "Sa", "Do"].forEach((label, index) => {
+      const date = shiftDays(base, index);
+      const key = dateKey(date);
+      const done = trained.has(key);
+      if (done) doneCount += 1;
+      const cell = node("div", `week-day${key === todayKey ? " is-today" : ""}${done ? " is-done" : ""}`);
+      cell.append(node("small", "", label), node("b", "", String(date.getDate())), node("i", ""));
+      cell.setAttribute("aria-label", `${label} ${date.getDate()}${done ? ", allenamento fatto" : ""}${key === todayKey ? ", oggi" : ""}`);
+      stripDays.append(cell);
+    });
+    const stripSummary = node("p", "week-strip-sum",
+      `${doneCount} ${doneCount === 1 ? "allenamento" : "allenamenti"} ${homeWeekOffset === 0 ? "questa settimana" : "in quella settimana"}`);
+    weekCard.append(stripHead, stripDays, stripSummary, hero);
     const dots = node("div", "week-dots");
     dots.setAttribute("aria-label", `${progress.completed} di ${progress.total} giornate completate`);
     dayStates.forEach(({ day, item }) => {
@@ -1626,7 +1696,6 @@
       });
       dots.append(dot);
     });
-    view.append(dots);
 
     const todayHeading = node("div", "section-heading");
     todayHeading.append(node("h2", "", "Oggi"));
@@ -3170,6 +3239,67 @@
   // ===== Statistiche =====
   let statsTab = "overview";
   let statsDay = "all";
+  let statsMetric = "load";
+  let homeWeekOffset = 0;
+
+  function recordHasWork(record) {
+    if (Array.isArray(record.series)) {
+      return record.series.some((set) => set.done === true ||
+        (set.done === undefined && set.load && (set.reps || set.left || set.right)));
+    }
+    return Boolean(record.completed);
+  }
+
+  function trainedDates() {
+    const dates = new Set();
+    for (const record of Object.values(state.records)) {
+      if (!recordHasWork(record)) continue;
+      const date = new Date(record.updatedAt);
+      if (!Number.isNaN(date.getTime())) dates.add(dateKey(date));
+    }
+    return dates;
+  }
+
+  function mondayOf(date) {
+    const result = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    result.setDate(result.getDate() - (result.getDay() + 6) % 7);
+    return result;
+  }
+
+  function shiftDays(date, days) {
+    const result = new Date(date);
+    result.setDate(result.getDate() + days);
+    return result;
+  }
+
+  function weekStreak() {
+    const weeks = new Set([...trainedDates()].map((key) => {
+      const [year, month, day] = key.split("-").map(Number);
+      return dateKey(mondayOf(new Date(year, month - 1, day)));
+    }));
+    const thisMonday = mondayOf(new Date());
+    let cursor = new Date(thisMonday);
+    if (!weeks.has(dateKey(cursor))) cursor = shiftDays(cursor, -7);
+    let current = 0;
+    while (weeks.has(dateKey(cursor))) {
+      current += 1;
+      cursor = shiftDays(cursor, -7);
+    }
+    let best = 0;
+    let run = 0;
+    let previous = null;
+    for (const key of [...weeks].sort()) {
+      const [year, month, day] = key.split("-").map(Number);
+      const date = new Date(year, month - 1, day);
+      run = previous && Math.round((date - previous) / 604800000) === 1 ? run + 1 : 1;
+      best = Math.max(best, run);
+      previous = date;
+    }
+    const last = Array.from({ length: 12 }, (_, index) => ({
+      trained: weeks.has(dateKey(shiftDays(thisMonday, (index - 11) * 7))), current: index === 11,
+    }));
+    return { current, best, last };
+  }
 
   const MUSCLE_GROUPS = {
     "Petto alto": "Petto", Petto: "Petto", Dorso: "Dorso", Spalle: "Spalle", "Spalle posteriori": "Spalle",
@@ -3398,6 +3528,7 @@
 
   function segmented(options, current, onChange) {
     const group = node("div", "stat-seg");
+    group.style.gridTemplateColumns = `repeat(${options.length}, 1fr)`;
     group.setAttribute("role", "tablist");
     options.forEach(([value, label]) => {
       const item = button(label, `stat-seg-item${value === current ? " is-active" : ""}`, () => onChange(value));
@@ -3408,8 +3539,8 @@
     return group;
   }
 
-  function exerciseSummary(entry) {
-    const metric = (item) => (entry.cardio ? item.minutes : entry.bodyweight ? item.bestReps : item.bestLoad);
+  function exerciseSummary(entry, mode = "load") {
+    const metric = (item) => (entry.cardio ? item.minutes : entry.bodyweight ? item.bestReps : mode === "e1rm" ? item.e1rm : item.bestLoad);
     const done = entry.weeks.filter((item) => metric(item) > 0);
     if (!done.length) return null;
     const first = done[0];
@@ -3427,13 +3558,14 @@
     const unit = entry.cardio ? " min" : entry.bodyweight ? " rip." : " kg";
     const value = summary.delta;
     badge.classList.add(value > 0 ? "is-up" : value < 0 ? "is-down" : "is-flat");
-    badge.textContent = value === 0 ? "stabile" : `${value > 0 ? "+" : "−"}${formatNumber(Math.abs(value), 2)}${unit}`;
+    badge.textContent = value === 0 ? "stabile" : `${value > 0 ? "+" : "−"}${formatNumber(Math.abs(value), statsMetric === "e1rm" && !entry.cardio && !entry.bodyweight ? 1 : 2)}${unit}`;
     return badge;
   }
 
-  function lastLabel(entry, item) {
+  function lastLabel(entry, item, mode = "load") {
     if (entry.cardio) return `${formatNumber(item.minutes)} min`;
     if (entry.bodyweight) return `${item.bestReps} rip.`;
+    if (mode === "e1rm") return `${formatNumber(item.e1rm, 1)} kg`;
     if (item.best) return `${item.best.reps} × ${formatNumber(item.best.load, 2)} kg`;
     return `${formatNumber(item.bestLoad, 2)} kg`;
   }
@@ -3460,12 +3592,13 @@
       ? summary.delta / summary.first.bestLoad * 100 : null;
     tiles.append(
       tile("Ultima volta", lastLabel(entry, summary.last)),
+      ...(entry.cardio || entry.bodyweight ? [] : [tile("1RM stimato", formatNumber(Math.max(...entry.weeks.map((item) => item.e1rm)), 1), "kg")]),
       tile("Da inizio blocco", summary.done.length > 1
         ? (entry.cardio || entry.bodyweight ? `${summary.delta >= 0 ? "+" : "−"}${formatNumber(Math.abs(summary.delta))}` : signedKg(summary.delta).replace(" kg", ""))
         : "—", entry.cardio ? "min" : entry.bodyweight ? "rip." : "kg"),
       tile(entry.cardio ? "Minuti totali" : entry.bodyweight ? "Ripetizioni totali" : "Volume totale", groupedNumber(total),
         entry.cardio ? "min" : entry.bodyweight ? "" : "kg"),
-      tile("Settimane fatte", `${summary.done.length}/${stats.weeks}`)
+      ...(entry.cardio || entry.bodyweight ? [tile("Settimane fatte", `${summary.done.length}/${stats.weeks}`)] : [])
     );
     card.append(tiles);
     if (gainPercent !== null) {
@@ -3478,6 +3611,13 @@
     })), `Andamento di ${entry.name}`, entry.cardio || entry.bodyweight ? 0 : 1));
     card.append(lineCard);
     if (!entry.cardio && !entry.bodyweight) {
+      const oneRmCard = node("div", "stat-sub");
+      oneRmCard.append(node("h4", "", "1RM stimato per settimana (kg)"));
+      oneRmCard.append(lineChartSvg(entry.weeks.map((item) => ({
+        label: `S${item.week}`, value: item.e1rm, current: item.week === week,
+      })), `1RM stimato di ${entry.name}`, 1));
+      oneRmCard.append(node("small", "stat-sub-label", "Stima della ripetizione massima (formula di Epley): serve per confrontare le settimane, non da testare."));
+      card.append(oneRmCard);
       const barCard = node("div", "stat-sub");
       barCard.append(node("h4", "", "Volume per settimana (kg × rip.)"));
       barCard.append(barChartSvg(entry.weeks.map((item) => item.volume), week, `Volume settimanale di ${entry.name}`));
@@ -3518,6 +3658,27 @@
       kpi("Record", String(stats.records.length), "", "nuovi massimali")
     );
     view.append(grid);
+
+    const streak = weekStreak();
+    const streakCard = statCard("Serie di settimane", "Settimane di fila con almeno un allenamento.");
+    streakCard.classList.add("streak-card");
+    const streakTop = node("div", "streak-top");
+    const flame = svgNode("svg", { viewBox: "0 0 24 24", width: 40, height: 40, fill: "none", stroke: "currentColor",
+      "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+    flame.append(svgNode("path", { d: "M12 3c.9 3 4.5 4.6 4.5 9a4.5 4.5 0 1 1-9 0c0-1.9.8-3.1 1.7-4.2.3 1.3 1 2 1.8 2.2C11 8.4 10.8 5.6 12 3Z" }));
+    streakTop.append(flame);
+    const streakNumber = node("strong", "", String(streak.current));
+    streakNumber.append(node("small", "", streak.current === 1 ? " settimana" : " settimane"));
+    const streakBest = node("span", "", `Record: ${streak.best}`);
+    streakTop.append(streakNumber, streakBest);
+    const streakRow = node("div", "streak-row");
+    streak.last.forEach((item, index) => {
+      const cell = node("span", `streak-cell${item.trained ? " is-on" : ""}${item.current ? " is-current" : ""}`);
+      cell.setAttribute("aria-label", `${12 - index - 1 === 0 ? "Questa settimana" : `${11 - index} settimane fa`}: ${item.trained ? "allenamento fatto" : "nessun allenamento"}`);
+      streakRow.append(cell);
+    });
+    streakCard.append(streakTop, streakRow, node("small", "stat-sub-label", "Ultime 12 settimane"));
+    view.append(streakCard);
 
     const adherence = statCard("Costanza", "Per ogni giornata: esercizi completati sul totale.");
     const matrix = node("div", "stat-matrix");
@@ -3592,6 +3753,10 @@
 
   function renderStatsExercises(view, stats) {
     const days = stats.dayCells.map((cell) => cell.day);
+    view.append(segmented([["load", "Carico massimo"], ["e1rm", "1RM stimato"]], statsMetric, (value) => {
+      statsMetric = value;
+      renderHistory();
+    }));
     const chips = node("div", "stat-chips");
     [["all", "Tutti"], ...days.map((day) => [day.id, day.name])].forEach(([value, label]) => {
       const chip = button(label, `stat-chip${statsDay === value ? " is-active" : ""}`, () => {
@@ -3604,17 +3769,17 @@
     view.append(chips);
     const list = node("div", "stat-list");
     stats.exercises.filter((entry) => statsDay === "all" || entry.dayId === statsDay).forEach((entry) => {
-      const summary = exerciseSummary(entry);
+      const summary = exerciseSummary(entry, statsMetric);
       const row = button("", "stat-row", () => openExerciseStats(entry, stats));
       const name = node("div", "stat-row-name");
       name.append(node("strong", "", shortExerciseName(entry.name)),
         node("small", "", `${entry.dayName} · ${entry.muscle}${/^SS /i.test(entry.name) ? " · SS" : ""}`));
-      const values = entry.weeks.map((item) => (entry.cardio ? item.minutes : entry.bodyweight ? item.bestReps : item.bestLoad));
+      const values = entry.weeks.map((item) => (entry.cardio ? item.minutes : entry.bodyweight ? item.bestReps : statsMetric === "e1rm" ? item.e1rm : item.bestLoad));
       const trend = node("div", "stat-row-trend");
       trend.append(sparklineSvg(values));
       const last = node("div", "stat-row-last");
       if (summary) {
-        last.append(node("strong", "", lastLabel(entry, summary.last)), deltaBadge(entry, summary));
+        last.append(node("strong", "", lastLabel(entry, summary.last, statsMetric)), deltaBadge(entry, summary));
       } else {
         last.append(node("small", "", "nessun dato"));
       }
@@ -3854,8 +4019,14 @@
       }, 400);
     });
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && currentScreen === "workout") keepScreenAwake(true);
+      if (document.visibilityState === "visible") {
+        if (restTimerState && restTimerState.running) tickRestTimer(restTimerState);
+        if (restAudio.context && restAudio.context.state !== "running") restAudio.context.resume().catch(() => {});
+        if (currentScreen === "workout") keepScreenAwake(true);
+      }
     });
+    window.addEventListener("pageshow", () => { if (restTimerState && restTimerState.running) tickRestTimer(restTimerState); });
+    document.addEventListener("pointerdown", unlockAudio, { once: true, passive: true });
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     restTimerToggle.addEventListener("click", toggleRestTimer);
     restTimerReset.addEventListener("click", resetRestTimer);
