@@ -1,15 +1,17 @@
 "use strict";
 
-const CACHE = "app-palestra-v67";
-const STATIC = [
+const CACHE = "app-palestra-v68";
+const CORE = [
   "./",
   "./index.html",
-  "./styles.css?v=67",
-  "./liquid-glass.css?v=67",
-  "./app.js?v=67",
+  "./styles.css?v=68",
+  "./liquid-glass.css?v=68",
+  "./app.js?v=68",
   "./scheda-iniziale.json",
-  "./assets/illustrazioni/catalogo.json",
   "./manifest.webmanifest",
+];
+const OPTIONAL = [
+  "./assets/illustrazioni/catalogo.json",
   "./assets/apple-touch-icon.png",
   "./assets/icon-192.png",
   "./assets/icon-512.png",
@@ -21,16 +23,22 @@ self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
     const fresh = (urls) => Promise.all(urls.map((url) => cache.add(new Request(url, { cache: "reload" }))));
-    await fresh(STATIC);
-    const catalogUrl = new URL("./assets/illustrazioni/catalogo.json", self.registration.scope).href;
-    const response = await cache.match(catalogUrl);
-    const catalog = await response.json();
-    if (!Array.isArray(catalog) || !catalog.every((item) =>
-      item && typeof item.src === "string" &&
-      /^\.\/assets\/illustrazioni\/[a-z0-9-]+\.svg$/.test(item.src) &&
-      (item.thumb === undefined || /^\.\/assets\/illustrazioni\/[a-z0-9-]+\.svg$/.test(item.thumb))
-    )) throw new Error("Catalogo illustrazioni non valido");
-    await fresh(catalog.flatMap((item) => (item.thumb ? [item.src, item.thumb] : [item.src])));
+    // Solo i file essenziali bloccano l'installazione; il resto è best-effort (un file mancante online non deve rompere l'app).
+    await fresh(CORE);
+    await Promise.allSettled(OPTIONAL.map((url) => cache.add(new Request(url, { cache: "reload" }))));
+    try {
+      const catalogUrl = new URL("./assets/illustrazioni/catalogo.json", self.registration.scope).href;
+      const response = await cache.match(catalogUrl);
+      const catalog = response ? await response.json() : [];
+      if (Array.isArray(catalog) && catalog.every((item) =>
+        item && typeof item.src === "string" &&
+        /^\.\/assets\/illustrazioni\/[a-z0-9-]+\.svg$/.test(item.src) &&
+        (item.thumb === undefined || /^\.\/assets\/illustrazioni\/[a-z0-9-]+\.svg$/.test(item.thumb))
+      )) {
+        await Promise.allSettled(catalog.flatMap((item) => (item.thumb ? [item.src, item.thumb] : [item.src]))
+          .map((url) => cache.add(new Request(url, { cache: "reload" }))));
+      }
+    } catch (error) { /* catalogo non disponibile: le immagini si caricano dalla rete */ }
     await self.skipWaiting();
   })());
 });
