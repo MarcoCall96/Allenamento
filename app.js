@@ -645,13 +645,14 @@
       if (restAudio.context && restAudio.context.state !== "running") restAudio.context.resume();
     } catch (error) { /* audio non disponibile */ }
   }
-  function notifyRestFinished(name) {
+  function notifyRestFinished() {
     if (!document.hidden || !("Notification" in window) || Notification.permission !== "granted") return;
-    const options = { body: name ? `Prossima serie: ${name}` : "Prossima serie", tag: "rest-timer", renotify: true, icon: "assets/icon-192.png" };
+    const title = "Timer Scaduto!";
+    const options = { body: "Riprendi la tua serie!", tag: "rest-timer" };
     if (navigator.serviceWorker && navigator.serviceWorker.ready) {
-      navigator.serviceWorker.ready.then((registration) => registration.showNotification("Recupero finito", options)).catch(() => {});
+      navigator.serviceWorker.ready.then((registration) => registration.showNotification(title, options)).catch(() => {});
     } else {
-      new Notification("Recupero finito", options);
+      new Notification(title, options);
     }
   }
 
@@ -672,7 +673,7 @@
       timerState.finishedAt = Date.now();
       window.setTimeout(syncFloatingTimer, 8100);
       alertRestFinished();
-      notifyRestFinished(timerState.name);
+      notifyRestFinished();
       if (selectedRestTimer && selectedRestTimer.key !== timerState.key && activeSheet) restTimerState = null;
     }
     updateRestTimerUI();
