@@ -870,3 +870,45 @@ h1, h2, h3, .tile-value, .volume-stat strong, .home-progress-number,
   .stat-spark { width: 76px; }
   .stat-bar-row { grid-template-columns: 84px 1fr 40px; }
 }
+/* v65: striscia settimanale in Home, serie di settimane e 1RM nelle Statistiche (stile glass invariato) */
+.week-card {
+  margin-top: 4px; padding: 12px 14px 14px; border-radius: 27px;
+  background: var(--glass-sheen), var(--glass-tint); border: .5px solid rgba(255,255,255,.17);
+  box-shadow: var(--glass-edge-hi), var(--glass-drop);
+  -webkit-backdrop-filter: blur(22px) saturate(170%); backdrop-filter: blur(22px) saturate(170%);
+}
+.week-strip-head { display: flex; align-items: center; justify-content: space-between; }
+.week-strip-head strong { color: #d3d7dc; font: 600 15px var(--font-sans); }
+.week-strip-head .icon-button { width: 44px; height: 44px; border: 0; background: transparent; box-shadow: none; color: #d3d7dc; font-size: 24px; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.week-strip-head .icon-button:disabled { opacity: .25; }
+.week-strip-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-top: 2px; }
+.week-day { display: grid; justify-items: center; gap: 4px; padding: 2px 0; }
+.week-day small { color: #b8bdc4; font: 600 13px var(--font-sans); }
+.week-day b { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: #fff; font: 600 20px var(--font-display); }
+.week-day.is-today b { background: #c6f135; color: #11150b; box-shadow: 0 0 18px rgba(198,241,53,.3); }
+.week-day.is-today small { color: #c6f135; }
+.week-day i { width: 6px; height: 6px; border-radius: 50%; background: transparent; }
+.week-day.is-done i { background: #30d158; }
+.week-strip-sum { margin: 8px 0 12px; text-align: center; color: #b8bdc4; font: 500 14px var(--font-sans); }
+.week-card .hero {
+  margin: 0; padding: 12px; border-radius: 20px; background: rgba(255,255,255,.07); border: .5px solid rgba(255,255,255,.12);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.14); -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+.week-card .hero .eyebrow { display: none; }
+.week-card .next-workout { min-height: 0; margin-top: 0; }
+.week-card .next-art { width: 52px; height: 52px; border-radius: 12px; }
+.week-card .hero-action { margin-top: 10px; }
+
+.streak-card .streak-top { display: flex; align-items: center; gap: 12px; margin-top: 2px; }
+.streak-top svg { color: #ff9f0a; flex: 0 0 auto; }
+.streak-top strong { color: #fff; font: 700 40px/1 var(--font-display); letter-spacing: -.04em; }
+.streak-top strong small { color: #c4c9cf; font: 600 15px var(--font-sans); letter-spacing: 0; }
+.streak-top > span { margin-left: auto; padding: 5px 10px; border-radius: 99px; background: rgba(255,159,10,.16); color: #ffb340; font: 800 12px var(--font-sans); }
+.streak-row { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; margin: 14px 0 6px; }
+.streak-cell { height: 26px; border-radius: 8px; background: rgba(255,255,255,.1); }
+.streak-cell.is-on { background: #c6f135; }
+.streak-cell.is-current { outline: 2px solid #fff; outline-offset: 1px; }
+.stat-seg + .stat-seg { margin-top: 10px; }
+.week-card + .activity-card { margin-top: 12px; }
+
+.stat-delta { white-space: nowrap; }
