@@ -1,12 +1,12 @@
 "use strict";
 
-const CACHE = "app-palestra-v70";
+const CACHE = "app-palestra-v78";
 const CORE = [
   "./",
   "./index.html",
-  "./styles.css?v=70",
-  "./liquid-glass.css?v=70",
-  "./app.js?v=70",
+  "./styles.css?v=78",
+  "./liquid-glass.css?v=78",
+  "./app.js?v=78",
   "./scheda-iniziale.json",
   "./manifest.webmanifest",
 ];
@@ -15,8 +15,6 @@ const OPTIONAL = [
   "./assets/apple-touch-icon.png",
   "./assets/icon-192.png",
   "./assets/icon-512.png",
-  "./assets/fonts/space-grotesk-latin-wght-normal.woff2",
-  "./assets/fonts/plus-jakarta-sans-latin-wght-normal.woff2",
 ];
 
 self.addEventListener("install", (event) => {

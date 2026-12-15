@@ -70,21 +70,21 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 @keyframes appear { from { opacity: .7; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
 .hero {
   position: relative; isolation: isolate; overflow: hidden; padding: 18px;
-  border: 1px solid rgba(198, 241, 53, .32); border-radius: 22px;
+  border: 1px solid rgba(198,241,53, .32); border-radius: 22px;
   background:
-    radial-gradient(ellipse at 92% 12%, rgba(198, 241, 53, .12), transparent 32%),
+    radial-gradient(ellipse at 92% 12%, rgba(198,241,53, .12), transparent 32%),
     linear-gradient(145deg, #292929 0%, #1c1c1c 58%, #141414 100%);
   box-shadow: 0 18px 38px rgba(0, 0, 0, .24), inset 0 1px rgba(255, 255, 255, .16);
 }
 .hero::before {
   content: ""; position: absolute; z-index: -1; inset: 0; pointer-events: none; opacity: .42;
   background: repeating-radial-gradient(ellipse at 104% 91%, transparent 0 35px,
-    rgba(198, 241, 53, .11) 36px 37px, transparent 38px 55px);
+    rgba(198,241,53, .11) 36px 37px, transparent 38px 55px);
 }
 .hero::after {
   content: ""; position: absolute; z-index: -1; width: 150px; height: 150px;
-  right: -90px; top: -82px; border: 1px solid rgba(198, 241, 53, .18);
-  border-radius: 50%; box-shadow: 0 0 0 22px rgba(198, 241, 53, .035), 0 0 0 46px rgba(198, 241, 53, .025);
+  right: -90px; top: -82px; border: 1px solid rgba(198,241,53, .18);
+  border-radius: 50%; box-shadow: 0 0 0 22px rgba(198,241,53, .035), 0 0 0 46px rgba(198,241,53, .025);
   pointer-events: none;
 }
 .hero > * { position: relative; z-index: 1; }
@@ -142,7 +142,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .volume-chart-wrap svg { display: block; max-width: none; }
 .volume-gridline { stroke: rgba(168, 204, 194, .13); stroke-width: 1; }
 .volume-line { fill: none; stroke: #c6f135; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
-.volume-stem { stroke: rgba(198, 241, 53, .58); stroke-width: 3; stroke-linecap: round; }
+.volume-stem { stroke: rgba(198,241,53, .58); stroke-width: 3; stroke-linecap: round; }
 .volume-dot { fill: #c6f135; stroke: #18200a; stroke-width: 2; }
 .volume-dot.is-current { fill: #f1fcc4; stroke: #c6f135; stroke-width: 2.5; }
 .volume-week-label { fill: #aaa; font-size: 10px; font-family: inherit; }
@@ -271,11 +271,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 .nav-item svg { width: 22px; height: 22px; }
 .nav-item.is-active {
-  color: #c6f135; border-color: rgba(198, 241, 53, .38);
-  background: rgba(198, 241, 53, .12);
+  color: #c6f135; border-color: rgba(198,241,53, .38);
+  background: rgba(198,241,53, .12);
   box-shadow: inset 0 1px rgba(241, 252, 196, .12);
 }
-.nav-item.is-active svg { filter: drop-shadow(0 0 5px rgba(198, 241, 53, .45)); }
+.nav-item.is-active svg { filter: drop-shadow(0 0 5px rgba(198,241,53, .45)); }
 .hero-action { margin-top: 20px; }
 .home-card {
   padding: 18px; border: 1px solid #363636; border-radius: 18px; background: var(--surface);
@@ -380,7 +380,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 .add-set-button {
   width: 100%; min-height: 46px; margin-top: 10px; border: 0; border-radius: 12px;
-  background: rgba(198, 241, 53, .16); color: var(--mint); font-size: 15px; font-weight: 800;
+  background: rgba(198,241,53, .16); color: var(--mint); font-size: 15px; font-weight: 800;
 }
 .exercise-sheet {
   position: absolute; z-index: 40; inset: 0; display: flex; flex-direction: column; background: var(--background);
@@ -442,8 +442,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .tile-detail { color: var(--muted); font-size: 12px; }
 .today-tile .health-track { margin-top: 6px; }
 .tile-action {
-  min-height: 38px; margin-top: 8px; border: 1px solid rgba(198, 241, 53, .45); border-radius: 10px;
-  background: rgba(198, 241, 53, .1); color: var(--mint); font-size: 13px; font-weight: 800;
+  min-height: 38px; margin-top: 8px; border: 1px solid rgba(198,241,53, .45); border-radius: 10px;
+  background: rgba(198,241,53, .1); color: var(--mint); font-size: 13px; font-weight: 800;
 }
 .optional-fields { margin-top: 15px; }
 .optional-fields > summary { color: #c1d9d1; font-size: 13px; font-weight: 700; cursor: pointer; }

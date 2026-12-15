@@ -32,6 +32,7 @@
   let restTimerState = null;
   let selectedRestTimer = null;
   let homeTilesRefresh = null;
+  let workoutListenersCleanup = null;
   const dayColors = Array.from({ length: 21 }, () => ["#c6f135", "198,241,53"]);
 
   function node(tag, className = "", text = null) {
@@ -193,7 +194,8 @@
   }
 
   function formatNumber(value, digits = 0) {
-    return value.toLocaleString("it-IT", { maximumFractionDigits: digits });
+    // "always": in italiano anche 4 cifre hanno il punto (9.200), come nelle Statistiche.
+    return value.toLocaleString("it-IT", { maximumFractionDigits: digits, useGrouping: "always" });
   }
 
   function svgNode(tag, attributes = {}, text = null) {
@@ -333,6 +335,11 @@
     return JSON.parse(JSON.stringify(value));
   }
 
+  // Solo per la visualizzazione: "mini-serie" non va a capo sul trattino.
+  function displayName(name) {
+    return String(name).replace(/(\S)-(?=\S)/g, "$1\u2011");
+  }
+
   function formatRir(value) {
     return value === "-" ? "non indicato" : value;
   }
@@ -374,6 +381,7 @@
       editorDirty = false;
     }
     currentScreen = screen;
+    if (screen !== "workout" && workoutListenersCleanup) workoutListenersCleanup();
     for (const [name, view] of Object.entries(views)) view.hidden = name !== screen;
     closeExerciseSheet();
     closeHealthSheet();
@@ -383,7 +391,7 @@
       if (selected) {
         nav.setAttribute("aria-current", "page");
         const bar = nav.closest(".bottom-nav");
-        if (bar) bar.style.setProperty("--nav-i", String(navButtons.indexOf(nav)));
+        if (bar) bar.style.setProperty("--nav-i", String(Array.from(bar.children).filter((item) => item.classList.contains("nav-item")).indexOf(nav)));
       } else nav.removeAttribute("aria-current");
     }
     clearNotice();
@@ -395,6 +403,48 @@
     keepScreenAwake(screen === "workout");
     scrollContent.scrollTo({ top: 0, behavior: "auto" });
     syncTopbar();
+    playEnter(views[screen]);
+  }
+
+  function playEnter(view) {
+    if (!view || (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) return;
+    const stacks = ".today-grid, .stat-kpis, .stat-body";
+    const flat = (items) => items.flatMap((item) => (item.matches && item.matches(stacks) ? flat([...item.children]) : [item]));
+    flat([...view.children]).forEach((item, index) => {
+      item.classList.add("rise");
+      item.style.setProperty("--i", String(Math.min(index, 10)));
+    });
+    view.classList.remove("enter");
+    void view.offsetWidth;
+    view.classList.add("enter");
+    window.setTimeout(() => view.classList.remove("enter"), 1700);
+    countUpNumbers(view);
+  }
+
+  function countUpNumbers(view) {
+    view.querySelectorAll(".tile-value, .stat-kpi strong, .volume-stat strong, .streak-top strong").forEach((element) => {
+      const text = element.firstChild && element.firstChild.nodeType === 3 ? element.firstChild : null;
+      if (!text) return;
+      const original = text.nodeValue;
+      // Solo "numero + unità" (es. "123,6k", "18.890", "41"): frazioni, orari o "11 × 42,5 kg" restano fermi.
+      const match = /^(\d{1,3}(?:\.\d{3})+|\d+(?:,\d+)?)(\s?[^\d\s/:×]*)$/.exec(original.trim());
+      if (!match) return;
+      const raw = match[1];
+      const grouped = raw.includes(".");
+      const decimals = grouped ? 0 : (raw.split(",")[1] || "").length;
+      const target = grouped ? parseInt(raw.replace(/\./g, ""), 10) : parseFloat(raw.replace(",", "."));
+      if (!target) return;
+      const suffix = match[2];
+      const started = performance.now();
+      const step = (now) => {
+        const progress = Math.min(1, (now - started) / 950);
+        if (progress >= 1 || !text.isConnected) { text.nodeValue = original; return; }
+        const value = target * (1 - Math.pow(1 - progress, 4));
+        text.nodeValue = (grouped ? groupedNumber(value) : value.toFixed(decimals).replace(".", ",")) + suffix;
+        window.requestAnimationFrame(step);
+      };
+      window.requestAnimationFrame(step);
+    });
   }
 
   function syncTopbar() {
@@ -623,8 +673,11 @@
     if (timerLabel) timerLabel.textContent = active && active.finished ? "TERMINATO" : "RECUPERO";
     restTimerToggle.disabled = !duration;
     restTimerReset.disabled = !active;
+    // Nel foglio esercizio la barra serve solo se c'e' un recupero (il cardio non ne ha).
+    if (activeSheet) restTimerDock.hidden = !duration;
     restTimerToggle.textContent = active && active.running ? "Pausa" : "Avvia";
     restTimerToggle.setAttribute("aria-label", active && active.running ? "Metti in pausa il timer" : "Avvia timer recupero");
+    if (timerSheetRefresh) timerSheetRefresh();
     syncFloatingTimer();
   }
 
@@ -642,17 +695,25 @@
       setAmbientAudio();
       const Context = window.AudioContext || window.webkitAudioContext;
       if (Context && !restAudio.context) restAudio.context = new Context();
-      if (restAudio.context && restAudio.context.state !== "running") restAudio.context.resume();
+      if (restAudio.context && restAudio.context.state !== "running") restAudio.context.resume().catch(() => {});
+      if (restAudio.context && !restAudio.primed) {
+        // iOS sblocca l'audio solo dopo un suono avviato da un gesto: un campione muto basta.
+        const silent = restAudio.context.createBufferSource();
+        silent.buffer = restAudio.context.createBuffer(1, 1, 22050);
+        silent.connect(restAudio.context.destination);
+        silent.start(0);
+        restAudio.primed = true;
+      }
     } catch (error) { /* audio non disponibile */ }
   }
   function notifyRestFinished() {
     if (!document.hidden || !("Notification" in window) || Notification.permission !== "granted") return;
     const title = "Timer Scaduto!";
     const options = { body: "Riprendi la tua serie!", tag: "rest-timer" };
-    if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+    if (navigator.serviceWorker && navigator.serviceWorker.controller) {
       navigator.serviceWorker.ready.then((registration) => registration.showNotification(title, options)).catch(() => {});
     } else {
-      new Notification(title, options);
+      try { new Notification(title, options); } catch (error) { /* costruttore non disponibile (es. Android) */ }
     }
   }
 
@@ -700,14 +761,16 @@
   }
 
   function toggleRestTimer() {
-    if (!selectedRestTimer || !selectedRestTimer.duration) return;
     if (restTimerState && restTimerState.running) {
       restTimerState.remaining = Math.max(0, Math.ceil((restTimerState.endsAt - Date.now()) / 1000));
       window.clearInterval(restTimerState.interval);
       restTimerState.running = false;
       restTimerState.finished = !restTimerState.remaining;
     } else {
-      if (!restTimerState || restTimerState.key !== selectedRestTimer.key || restTimerState.finished) {
+      const resumable = restTimerState && !restTimerState.finished && restTimerState.remaining > 0 &&
+        (!selectedRestTimer || restTimerState.key === selectedRestTimer.key);
+      if (!resumable) {
+        if (!selectedRestTimer || !selectedRestTimer.duration) return;
         restTimerState = {
           key: selectedRestTimer.key,
           name: selectedRestTimer.name,
@@ -747,13 +810,18 @@
   }
 
   function adjustRestTimer(delta) {
-    if (!selectedRestTimer) return;
-    const active = restTimerState && restTimerState.key === selectedRestTimer.key ? restTimerState : null;
+    // Stesso timer mostrato da barra e foglio: quello in corso anche se nel frattempo è stato aperto un altro esercizio.
+    const active = restTimerState &&
+      (restTimerState.running || (selectedRestTimer && restTimerState.key === selectedRestTimer.key))
+      ? restTimerState : null;
+    if (!active && !selectedRestTimer) return;
     if (active && active.running) {
       active.endsAt = Math.max(Date.now() + 1000, active.endsAt + delta * 1000);
+      active.duration = Math.max(active.duration, Math.ceil((active.endsAt - Date.now()) / 1000));
     } else if (active) {
       active.remaining = Math.max(0, active.remaining + delta);
-      active.finished = false;
+      active.duration = Math.max(active.duration, active.remaining);
+      active.finished = active.finished && !active.remaining;
     } else {
       selectedRestTimer.duration = Math.max(10, selectedRestTimer.duration + delta);
     }
@@ -770,14 +838,15 @@
         const oscillator = audio.createOscillator();
         const gain = audio.createGain();
         const start = audio.currentTime + offset;
+        oscillator.type = "triangle";
         oscillator.frequency.value = 880;
         gain.gain.setValueAtTime(0.0001, start);
-        gain.gain.exponentialRampToValueAtTime(0.25, start + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
+        gain.gain.exponentialRampToValueAtTime(0.95, start + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.28);
         oscillator.connect(gain);
         gain.connect(audio.destination);
         oscillator.start(start);
-        oscillator.stop(start + 0.25);
+        oscillator.stop(start + 0.3);
       });
     } catch (error) {
       console.error("Avviso di fine recupero non riuscito:", error);
@@ -785,15 +854,38 @@
   }
   let activeSheet = null;
   let healthSheet = null;
+  let timerSheetRefresh = null;
+  let healthSheetReturnFocus = null;
+  let exerciseSheetReturnFocus = null;
+  // Il focus dei fogli si sposta solo usando la tastiera: al tocco non devono comparire anelli di focus.
+  let keyboardNavigation = false;
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Tab" || event.key === "Escape" || event.key === "Enter" || event.key === " ") keyboardNavigation = true;
+  }, true);
+  document.addEventListener("pointerdown", () => { keyboardNavigation = false; }, true);
+
+  function moveFocus(target) {
+    if (keyboardNavigation && target && target.isConnected) target.focus({ preventScroll: true });
+  }
+
+  function restoreFocus(target) {
+    // Mai sui campi di testo: su iPhone riaprirebbe la tastiera.
+    if (target && !/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) && target !== document.body) moveFocus(target);
+  }
 
   function closeHealthSheet() {
+    timerSheetRefresh = null;
     if (!healthSheet) return;
     healthSheet.remove();
     healthSheet = null;
+    restoreFocus(healthSheetReturnFocus);
+    healthSheetReturnFocus = null;
   }
 
   function openHealthSheet(card, label) {
+    const returnFocus = healthSheet ? healthSheetReturnFocus : document.activeElement;
     closeHealthSheet();
+    healthSheetReturnFocus = returnFocus;
     const overlay = node("div", "health-overlay");
     const sheet = node("div", "health-sheet");
     sheet.setAttribute("role", "dialog");
@@ -825,8 +917,48 @@
     }, { passive: true });
     document.querySelector(".app-shell").append(overlay);
     healthSheet = overlay;
+    moveFocus(dismiss);
   }
 
+  // Timer di recupero grande: stessi comandi della barra, si apre toccando la barra
+  function openTimerSheet() {
+    const card = node("div", "timer-sheet-card");
+    const name = node("div", "timer-sheet-name");
+    const value = node("div", "timer-sheet-value");
+    const status = node("div", "timer-sheet-status");
+    const track = node("div", "timer-sheet-track");
+    const fill = node("span");
+    track.append(fill);
+    const actions = node("div", "timer-sheet-actions");
+    const back = button("−10", "timer-control timer-step", () => adjustRestTimer(-10));
+    const play = button("", "timer-sheet-play", toggleRestTimer);
+    const forward = button("+10", "timer-control timer-step", () => adjustRestTimer(10));
+    const reset = button("Azzera", "timer-sheet-reset", resetRestTimer);
+    back.setAttribute("aria-label", "Meno 10 secondi");
+    forward.setAttribute("aria-label", "Più 10 secondi");
+    value.setAttribute("role", "timer");
+    value.setAttribute("aria-live", "off");
+    actions.append(back, play, forward);
+    card.append(name, value, status, track, actions, reset);
+
+    function render() {
+      card.dataset.state = restTimerDock.dataset.state || "idle";
+      card.dataset.urgent = restTimerDock.dataset.urgent || "0";
+      name.textContent = (restTimerState && restTimerState.name) || (selectedRestTimer && selectedRestTimer.name) || "Recupero";
+      value.textContent = restTimerValue.textContent;
+      status.textContent = restTimerStatus.textContent;
+      play.textContent = restTimerToggle.textContent;
+      play.disabled = restTimerToggle.disabled;
+      reset.disabled = restTimerReset.disabled;
+      fill.style.width = `${Math.round(Number(restTimerDock.style.getPropertyValue("--timer-ratio") || 0) * 100)}%`;
+    }
+
+    render();
+    openHealthSheet(card, "Recupero");
+    const sheet = healthSheet && healthSheet.querySelector(".health-sheet");
+    if (sheet) sheet.classList.add("timer-sheet");
+    timerSheetRefresh = render;
+  }
   function syncFloatingTimer() {
     const shell = document.querySelector(".app-shell");
     if (activeSheet) {
@@ -846,12 +978,22 @@
     if (activeSheet) {
       activeSheet.remove();
       activeSheet = null;
+      // Fuori dal foglio la barra mostra e comanda il recupero avviato, non l'ultimo esercizio aperto.
+      if (restTimerState) {
+        selectedRestTimer = { key: restTimerState.key, duration: restTimerState.duration, name: restTimerState.name };
+        updateRestTimerUI();
+      }
+      restoreFocus(exerciseSheetReturnFocus);
+      exerciseSheetReturnFocus = null;
     }
     syncFloatingTimer();
   }
 
   function openExerciseSheet({ plan, day, week, exercises, index, card, openExercise }) {
+    const returnFocus = activeSheet ? exerciseSheetReturnFocus : document.activeElement;
+    exerciseSheetReturnFocus = null;
     closeExerciseSheet();
+    exerciseSheetReturnFocus = returnFocus;
     const exercise = exercises[index];
     selectRestTimer(plan, day, exercise);
     const sheet = node("div", "exercise-sheet");
@@ -864,6 +1006,10 @@
     close.append(icon("close", 20));
     close.setAttribute("aria-label", "Chiudi esercizio");
     const progress = node("div", "sheet-progress");
+    progress.setAttribute("role", "progressbar");
+    progress.setAttribute("aria-valuemin", "1");
+    progress.setAttribute("aria-valuemax", String(exercises.length));
+    progress.setAttribute("aria-valuenow", String(index + 1));
     progress.setAttribute("aria-label", `Esercizio ${index + 1} di ${exercises.length}`);
     const fill = node("span");
     fill.style.width = `${(index + 1) / exercises.length * 100}%`;
@@ -888,7 +1034,7 @@
       if (index < lastIndex && next >= 0) openExercise(next);
       else openSessionSummary(plan, day, week, exercises, true);
     });
-    bottom.append(done);
+    if (exercise.kind === "cardio") bottom.append(done);
     const refreshDone = () => {
       const ready = card.sheetData.isComplete();
       done.textContent = doneLabels(ready);
@@ -906,6 +1052,7 @@
     });
     document.querySelector(".app-shell").append(sheet);
     activeSheet = sheet;
+    moveFocus(close);
     updateRestTimerUI();
   }
 
@@ -1016,7 +1163,12 @@
       label.textContent = `S${point.week}`;
       svg.append(label);
     });
-    svg.style.width = `${width}px`;
+    if (width > 320) svg.style.width = `${width}px`;
+    else {
+      // Poche settimane: il grafico riempie la card invece di restare a sinistra.
+      svg.style.width = "100%";
+      svg.style.height = "auto";
+    }
     return svg;
   }
 
@@ -1121,8 +1273,8 @@
         showNotice(error.message || "Non riesco a caricare l'immagine selezionata.", true);
       }
     });
-    profileButton.append(profileImage, profileInitial, photoBadge, photoInput);
-    container.append(profileButton);
+    profileButton.append(profileImage, profileInitial, photoBadge);
+    container.append(profileButton, photoInput);
   }
 
   function dailyCard(className, build) {
@@ -1344,7 +1496,7 @@
       heading.append(symbol, node("span", "", "Integratori di oggi"));
       card.append(heading);
       if (!health.supplements.length) {
-        card.append(node("p", "hint", "Non hai ancora aggiunto integratori. Aggiungili qui sotto, in Impostazioni."));
+        card.append(node("p", "hint", "Non hai ancora aggiunto integratori: aggiungili qui sotto, in \u201cGestisci integratori\u201d."));
         return;
       }
       const taken = new Set(health.supplementLog[today] || []);
@@ -1375,7 +1527,7 @@
 
   function goalField(label, key, unit, minimum, maximum) {
     const health = ensureHealth();
-    const item = field(`${label} (${unit})`, String(health.goals[key]),
+    const item = field(unit ? `${label} (${unit})` : label, String(health.goals[key]),
       { inputMode: "numeric", maxLength: 6 }, (value) => {
         const number = Number(value.trim());
         const valid = /^\d{1,6}$/.test(value.trim()) && number >= minimum && number <= maximum;
@@ -1396,7 +1548,7 @@
       heading.append(symbol, node("span", "", "Obiettivi giornalieri"));
       card.append(heading);
       const grid = node("div", "field-grid");
-      grid.append(goalField("Passi", "steps", "passi", 1000, 100000),
+      grid.append(goalField("Passi al giorno", "steps", "", 1000, 100000),
         goalField("Acqua", "water", "bicchieri", 1, 30),
         goalField("Bicchiere", "glassMl", "ml", 50, 1000));
       card.append(grid);
@@ -1438,21 +1590,21 @@
   }
 
   const DAILY_QUOTES = [
-    "💪 Un set alla volta.",
-    "🔥 La costanza batte il talento.",
-    "🚀 Oggi meglio di ieri.",
-    "🏋️ Peso giusto, tecnica pulita.",
-    "⚡ Ogni ripetizione conta.",
-    "🎯 Concentrati sulla prossima serie.",
-    "🌟 Piccoli passi, grandi risultati.",
-    "💧 Bevi, respira, sei sul pezzo.",
-    "🧠 La testa decide, il corpo segue.",
-    "🏆 Il progresso vive nei dettagli.",
-    "😤 Ancora una ripetizione pulita.",
-    "🌙 Recupero e sonno fanno crescere.",
-    "✨ Il tuo yo di domani ti ringrazia.",
-    "🔋 Energia alta, testa libera.",
-    "🥇 Non devi essere perfetto, solo presente.",
+    "Un set alla volta.",
+    "La costanza batte il talento.",
+    "Oggi meglio di ieri.",
+    "Peso giusto, tecnica pulita.",
+    "Ogni ripetizione conta.",
+    "Concentrati sulla prossima serie.",
+    "Piccoli passi, grandi risultati.",
+    "Bevi, respira, sei sul pezzo.",
+    "La testa decide, il corpo segue.",
+    "Il progresso vive nei dettagli.",
+    "Ancora una ripetizione pulita.",
+    "Recupero e sonno fanno crescere.",
+    "Il futuro te ti ringrazia.",
+    "Energia alta, testa libera.",
+    "Non devi essere perfetto, solo presente.",
   ];
 
   function showDailyQuote() {
@@ -1602,11 +1754,11 @@
     const trainingTotal = progress.days.reduce((sum, item) => sum + item.total, 0);
     const trainingDone = progress.days.reduce((sum, item) => sum + item.completed, 0);
     const ringValues = [
-      { color: "#C6F135", ratio: trainingTotal ? trainingDone / trainingTotal : 0, label: "Allenamento",
+      { color: "#c6f135", ratio: trainingTotal ? trainingDone / trainingTotal : 0, label: "Allenamento",
         value: `${trainingDone}/${trainingTotal} esercizi` },
-      { color: "#32ADE6", ratio: (health.water[today] || 0) / health.goals.water, label: "Acqua",
+      { color: "#7B8CFF", ratio: (health.water[today] || 0) / health.goals.water, label: "Acqua",
         value: `${health.water[today] || 0}/${health.goals.water} bicchieri` },
-      { color: "#FF8A3D", ratio: (health.steps[today] || 0) / health.goals.steps, label: "Passi",
+      { color: "#3DDC97", ratio: (health.steps[today] || 0) / health.goals.steps, label: "Passi",
         value: formatNumber(health.steps[today] || 0) },
     ];
     ringValues.forEach((item, index) => {
@@ -1618,7 +1770,7 @@
         opacity: item.ratio ? 1 : 0, transform: "rotate(-90 85 85)" }));
     });
     if (ringValues.every((item) => item.ratio >= 1)) {
-      ringGraphic.append(svgNode("path", { d: "M80 84l4 4 8-9", fill: "none", stroke: "#C6F135",
+      ringGraphic.append(svgNode("path", { d: "M80 84l4 4 8-9", fill: "none", stroke: "#c6f135",
         "stroke-width": 2.5, "stroke-linecap": "round", "stroke-linejoin": "round" }));
     }
     const legend = node("div", "activity-legend");
@@ -1687,16 +1839,6 @@
     const stripSummary = node("p", "week-strip-sum",
       `${doneCount} ${doneCount === 1 ? "allenamento" : "allenamenti"} ${homeWeekOffset === 0 ? "questa settimana" : "in quella settimana"}`);
     weekCard.append(stripHead, stripDays, stripSummary, hero);
-    const dots = node("div", "week-dots");
-    dots.setAttribute("aria-label", `${progress.completed} di ${progress.total} giornate completate`);
-    dayStates.forEach(({ day, item }) => {
-      const dot = button(day.name, `week-dot${item.total && item.completed === item.total ? " is-done" : ""}`, () => {
-        state.selection.dayId = day.id;
-        persist();
-        setScreen("workout");
-      });
-      dots.append(dot);
-    });
 
     const todayHeading = node("div", "section-heading");
     todayHeading.append(node("h2", "", "Oggi"));
@@ -1751,12 +1893,12 @@
       const weightValues = health.weights.slice().sort((a, b) => a.date.localeCompare(b.date)).slice(-7);
       tiles.replaceChildren(
         tile("steps", "PASSI", formatNumber(steps), "passi",
-          weekValues("steps", health.goals.steps), () => openHealthSheet(detailCards.steps, "Passi")),
+          weekValues("steps", health.goals.steps), () => openHealthSheet(detailCards.steps, "Passi di oggi")),
         tile("water", "ACQUA", formatNumber(glasses * health.goals.glassMl / 1000, 2), "L",
-          weekValues("water", health.goals.water), () => openHealthSheet(detailCards.water, "Acqua")),
+          weekValues("water", health.goals.water), () => openHealthSheet(detailCards.water, "Acqua di oggi")),
         tile("weight", "PESO", lastWeight ? formatNumber(lastWeight.kg, 1) : "—", "kg",
           weightValues.map((entry) => entry.kg),
-          () => openHealthSheet(detailCards.weight, "Peso")),
+          () => openHealthSheet(detailCards.weight, "Il tuo peso")),
         tile("supplement", "INTEGRATORI", health.supplements.length ? `${taken}/${health.supplements.length}` : "—", "presi",
           health.supplements.map((item) => (health.supplementLog[today] || []).includes(item.id) ? 1 : .16),
           () => setScreen("more"))
@@ -1897,6 +2039,7 @@
 
   function renderWorkout() {
     ensureSelection();
+    if (workoutListenersCleanup) workoutListenersCleanup();
     const plan = activePlan();
     const day = plan.days.find((item) => item.id === state.selection.dayId);
     const week = state.selection.week;
@@ -1904,7 +2047,11 @@
     const view = views.workout;
     view.replaceChildren();
     const timerExercise = exercises.find((exercise) => parseRestSeconds(exercise.rest) > 0) || exercises[0];
-    if (timerExercise) selectRestTimer(plan, day, timerExercise);
+    if (restTimerState) {
+      // Un recupero in corso o in pausa non va perso cambiando schermata o giorno.
+      selectedRestTimer = { key: restTimerState.key, duration: restTimerState.duration, name: restTimerState.name };
+      updateRestTimerUI();
+    } else if (timerExercise) selectRestTimer(plan, day, timerExercise);
     else {
       selectedRestTimer = null;
       updateRestTimerUI();
@@ -1978,11 +2125,7 @@
     ].forEach((text) => guideList.append(node("li", "", text)));
     guide.append(guideList);
     const closeGuide = (event) => {
-      if (!guide.isConnected) {
-        document.removeEventListener("pointerdown", closeGuide, true);
-      } else if (guide.open && !guide.contains(event.target)) {
-        guide.open = false;
-      }
+      if (guide.open && !guide.contains(event.target)) guide.open = false;
     };
     document.addEventListener("pointerdown", closeGuide, true);
     const routineGuide = node("div", "routine-guide");
@@ -2013,11 +2156,13 @@
       finishButton.textContent = finished ? "✓ Allenamento terminato · vedi riepilogo" : "Termina allenamento";
       finishButton.classList.toggle("is-finished", finished);
     };
-    const onSessionFinished = () => {
-      if (!finishButton.isConnected) document.removeEventListener("session-finished", onSessionFinished);
-      else refreshFinish();
-    };
+    const onSessionFinished = () => refreshFinish();
     document.addEventListener("session-finished", onSessionFinished);
+    workoutListenersCleanup = () => {
+      document.removeEventListener("pointerdown", closeGuide, true);
+      document.removeEventListener("session-finished", onSessionFinished);
+      workoutListenersCleanup = null;
+    };
     const updateCount = () => {
       const completed = exercises.filter((exercise) => recordIsComplete(plan, day, week, exercise)).length;
       const next = exercises.find((exercise) => !recordIsComplete(plan, day, week, exercise));
@@ -2083,7 +2228,7 @@
     if (stats.prs.length) {
       for (const pr of stats.prs) {
         const row = node("div", "summary-pr");
-        row.append(node("strong", "", pr.name), node("span", "", pr.load
+        row.append(node("strong", "", displayName(pr.name)), node("span", "", pr.load
           ? `${formatNumber(pr.now.load, 2)} kg · prima ${formatNumber(pr.prior.load, 2)} kg`
           : `Massimale stimato ${formatNumber(pr.now.e1rm, 1)} kg · prima ${formatNumber(pr.prior.e1rm, 1)} kg`));
         card.append(row);
@@ -2112,17 +2257,18 @@
   }
 
   function formatSetSummary(set, unilateral) {
-    const load = set.load ? `${formatNumber(Number(set.load.replace(",", ".")) || 0, 2)} kg` : "— kg";
+    const load = set.load ? `${formatNumber(Number(set.load.replace(",", ".")) || 0, 2)}\u00a0kg` : "—\u00a0kg";
     const reps = unilateral ? `dx ${set.right || "—"} · sx ${set.left || "—"}` : (set.reps || "—");
-    return `${reps} × ${load}`;
+    return `${reps}\u00a0×\u00a0${load}`;
   }
 
   function historyPanel(exercise, currentKey) {
     const wrapper = node("div", "history-panel");
-    const toggle = button("Storico pesi", "secondary-button history-toggle", () => {
+    const closedLabel = exercise.kind === "cardio" ? "Storico" : "Storico pesi";
+    const toggle = button(closedLabel, "secondary-button history-toggle", () => {
       const open = list.hidden;
       list.hidden = !open;
-      toggle.textContent = open ? "Nascondi storico" : "Storico pesi";
+      toggle.textContent = open ? "Nascondi storico" : closedLabel;
       toggle.setAttribute("aria-expanded", String(open));
     });
     toggle.setAttribute("aria-expanded", "false");
@@ -2301,7 +2447,7 @@
       top.append(thumbnail);
     }
     const info = node("div", "exercise-info");
-    info.append(node("h3", "", exercise.name));
+    info.append(node("h3", "", displayName(exercise.name)));
     const target = isCardio
       ? exercise.reps
       : `${exercise.sets[week - 1]} serie  ·  ${exercise.reps} rip.`;
@@ -2321,7 +2467,7 @@
     card.append(top);
 
     const body = node("div", "card-body");
-    body.append(node("h2", "sheet-title", exercise.name));
+    body.append(node("h2", "sheet-title", displayName(exercise.name)));
     if (illustration) {
       const buildVisual = () => {
         const card = node("div", "visual-zoom");
@@ -2370,7 +2516,8 @@
       peek.append(hint);
       peek.addEventListener("click", () => openHealthSheet(buildVisual(), exercise.name));
       body.append(peek);
-    }    const tiles = node("div", "sheet-tiles");
+    }
+    const tiles = node("div", "sheet-tiles");
     const infoTile = (label, value, unit = "") => {
       const tile = node("div", "sheet-tile");
       const strong = node("strong", "", value);
@@ -2506,8 +2653,8 @@
         const prev = node("span", "series-prev");
         if (hasBefore) {
           const beforeReps = exercise.unilateral ? `${before.right || "—"}·${before.left || "—"}` : (before.reps || "—");
-          const beforeLoad = before.load ? `${formatNumber(Number(before.load.replace(",", ".")) || 0, 2)} kg` : "— kg";
-          prev.textContent = `${beforeReps} × ${beforeLoad}`;
+          const beforeLoad = before.load ? `${formatNumber(Number(before.load.replace(",", ".")) || 0, 2)}\u00a0kg` : "—\u00a0kg";
+          prev.textContent = `${beforeReps}\u00a0×\u00a0${beforeLoad}`;
           prev.classList.add("has-value");
         } else {
           prev.textContent = "–";
@@ -3009,7 +3156,7 @@
       node("strong", "", "Dati sul dispositivo. "),
       document.createTextNode(
         "Questa app non sincronizza Excel o Blocco note. Safari e la web app aggiunta alla schermata Home " +
-        "possono avere archivi separati: esporta un backup dallo Storico per trasferire o conservare i dati."
+        "possono avere archivi separati: esporta un backup dalla sezione Altro per trasferire o conservare i dati."
       )
     );
     view.append(info);
@@ -3123,7 +3270,7 @@
       }
       record.series.forEach((set, index) => {
         if (!(set.load || set.reps || set.left || set.right || set.done)) return;
-        rows.push([...common, index + 1, set.load, unilateral ? "" : set.reps, unilateral ? set.right : "",
+        rows.push([...common, index + 1, String(set.load || "").replace(".", ","), unilateral ? "" : set.reps, unilateral ? set.right : "",
           unilateral ? set.left : "", completeSet(set, unilateral) ? "sì" : "no", "", "", record.rir, record.notes]);
       });
     }
@@ -3567,7 +3714,7 @@
     if (entry.cardio) return `${formatNumber(item.minutes)} min`;
     if (entry.bodyweight) return `${item.bestReps} rip.`;
     if (mode === "e1rm") return `${formatNumber(item.e1rm, 1)} kg`;
-    if (item.best) return `${item.best.reps} × ${formatNumber(item.best.load, 2)} kg`;
+    if (item.best) return `${item.best.reps}\u00a0×\u00a0${formatNumber(item.best.load, 2)}\u00a0kg`;
     return `${formatNumber(item.bestLoad, 2)} kg`;
   }
 
@@ -3744,7 +3891,7 @@
         const row = node("div", "stat-record");
         const text = node("div");
         text.append(node("strong", "", shortExerciseName(record.name)),
-          node("small", "", `Settimana ${record.week} · ${record.best ? `${record.best.reps} × ${formatNumber(record.best.load, 2)} kg` : `${formatNumber(record.load, 2)} kg`}`));
+          node("small", "", `Settimana ${record.week} · ${record.best ? `${record.best.reps}\u00a0×\u00a0${formatNumber(record.best.load, 2)}\u00a0kg` : `${formatNumber(record.load, 2)}\u00a0kg`}`));
         row.append(text, node("span", "stat-delta is-up", record.gain > 0 ? signedKg(record.gain) : "più forte"));
         recordCard.append(row);
       });
@@ -3789,7 +3936,9 @@
       list.append(row);
     });
     view.append(list);
-    view.append(node("p", "hint stat-foot", "Il grafico mostra il carico massimo di ogni settimana. Tocca un esercizio per il dettaglio."));
+    view.append(node("p", "hint stat-foot", statsMetric === "e1rm"
+      ? "Il grafico mostra il 1RM stimato di ogni settimana. Tocca un esercizio per il dettaglio."
+      : "Il grafico mostra il carico massimo di ogni settimana. Tocca un esercizio per il dettaglio."));
   }
 
   function renderHistory() {
@@ -3860,7 +4009,7 @@
       card.append(node("span", "history-date-badge", valid ? String(date.getDate()) : "–"));
       const content = node("div", "history-record-content");
       const head = node("div", "record-head");
-      head.append(node("strong", "", record.exerciseName));
+      head.append(node("strong", "", displayName(record.exerciseName)));
       content.append(head, node("p", "record-meta", `${record.planName} · ${record.dayName} · S${record.week}`));
       const details = [];
       const previous = [];
@@ -3870,11 +4019,8 @@
       if (record.series) {
         record.series.forEach((set, index) => {
           if (!set.load && !set.reps && !set.left && !set.right) return;
-          const parts = [];
-          if (set.load) parts.push(`${set.load} kg`);
-          if (set.left || set.right) parts.push(`dx ${set.right || "—"} / sx ${set.left || "—"}`);
-          else if (set.reps) parts.push(`${set.reps} rip.`);
-          details.push(`${index + 1} × ${parts.join(" · ")}`);
+          const reps = set.left || set.right ? `dx ${set.right || "—"} / sx ${set.left || "—"}` : (set.reps || "—");
+          details.push(`${index + 1}ª\u00a0${reps}\u00a0×\u00a0${set.load ? `${set.load}\u00a0kg` : "—\u00a0kg"}`);
         });
       }
       if (record.rir) details.push(`RIR ${record.rir}`);
@@ -4030,6 +4176,25 @@
     document.addEventListener("pointerdown", unlockAudio, { once: true, passive: true });
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     restTimerToggle.addEventListener("click", toggleRestTimer);
+    const timerDetail = restTimerDock.querySelector(".rest-timer-detail");
+    if (timerDetail) {
+      timerDetail.setAttribute("role", "button");
+      timerDetail.tabIndex = 0;
+      timerDetail.setAttribute("aria-haspopup", "dialog");
+      timerDetail.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        openTimerSheet();
+      });
+    }
+    restTimerDock.addEventListener("click", (event) => {
+      if (!event.target.closest("button")) openTimerSheet();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      if (healthSheet) closeHealthSheet();
+      else if (activeSheet) closeExerciseSheet();
+    });
     restTimerReset.addEventListener("click", resetRestTimer);
     document.getElementById("rest-timer-back").addEventListener("click", () => adjustRestTimer(-10));
     document.getElementById("rest-timer-forward").addEventListener("click", () => adjustRestTimer(10));
