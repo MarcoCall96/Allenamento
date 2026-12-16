@@ -873,6 +873,130 @@
     if (target && !/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) && target !== document.body) moveFocus(target);
   }
 
+  // Molla smorzata (come i fogli iOS): parte dalla posizione e dalla velocità correnti, quindi si puo' afferrare a meta' corsa.
+  function springAnimate({ from, to, velocity = 0, response = 0.32, damping = 1, onUpdate, onDone }) {
+    const omega = (2 * Math.PI) / response;
+    let x = from;
+    let v = velocity;
+    let last = performance.now();
+    let frame = 0;
+    const step = (now) => {
+      const dt = Math.min(0.032, Math.max(0.001, (now - last) / 1000));
+      last = now;
+      const sub = Math.max(1, Math.ceil(dt / 0.004));
+      const h = dt / sub;
+      for (let i = 0; i < sub; i += 1) {
+        v += (-omega * omega * (x - to) - 2 * damping * omega * v) * h;
+        x += v * h;
+      }
+      if (Math.abs(x - to) < 0.5 && Math.abs(v) < 10) {
+        onUpdate(to);
+        if (onDone) onDone();
+        return;
+      }
+      onUpdate(x);
+      frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }
+
+  // Dopo il rilascio il foglio continua alla velocita' del dito: si chiude solo se il punto di arrivo proiettato supera meta' altezza.
+  function projectMotion(velocity, rate = 0.998) {
+    return (velocity / 1000) * rate / (1 - rate);
+  }
+
+  function rubberBand(overshoot, dimension, constant = 0.55) {
+    return (overshoot * dimension * constant) / (dimension + constant * Math.abs(overshoot));
+  }
+
+  function sheetHeight(sheet) {
+    return sheet.getBoundingClientRect().height || 600;
+  }
+
+  function paintSheet(sheet, scrim, y) {
+    sheet.style.transform = y ? `translate3d(0, ${y}px, 0)` : "";
+    if (scrim) scrim.style.setProperty("--scrim", String(Math.max(0, 1 - Math.max(0, y) / (sheetHeight(sheet) * 0.9))));
+  }
+
+  function slideSheetOut(sheet, scrim, finish, from = 0, velocity = 0) {
+    if (sheet.dataset.closing) return;
+    sheet.dataset.closing = "1";
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) { finish(); return; }
+    sheet.style.animation = "none";
+    springAnimate({
+      from, to: sheetHeight(sheet) + 24, velocity, response: 0.3, damping: 1,
+      onUpdate: (y) => paintSheet(sheet, scrim, y), onDone: finish,
+    });
+  }
+
+  function enableSheetDrag(sheet, { scrollEl, scrim, finish }) {
+    let startX = 0;
+    let startY = 0;
+    let base = 0;
+    let offset = 0;
+    let dragging = false;
+    let decided = false;
+    let onHandle = false;
+    let history = [];
+    let stop = null;
+    const handleSelector = ".sheet-grabber, .sheet-top, .health-sheet-heading";
+    sheet.addEventListener("touchstart", (event) => {
+      if (event.touches.length !== 1 || sheet.dataset.closing) return;
+      const touch = event.touches[0];
+      startX = touch.clientX;
+      startY = touch.clientY;
+      decided = false;
+      dragging = false;
+      onHandle = Boolean(event.target.closest(handleSelector));
+      history = [{ y: touch.clientY, t: event.timeStamp }];
+      base = offset;
+      if (stop) { stop(); stop = null; dragging = true; decided = true; }
+    }, { passive: true });
+    sheet.addEventListener("touchmove", (event) => {
+      if (event.touches.length !== 1 || sheet.dataset.closing) return;
+      const touch = event.touches[0];
+      const dy = touch.clientY - startY;
+      const dx = touch.clientX - startX;
+      if (!decided) {
+        if (Math.abs(dy) < 8 && Math.abs(dx) < 8) return;
+        decided = true;
+        const atTop = !scrollEl || scrollEl.scrollTop <= 1;
+        const editing = event.target.closest("input, textarea, select");
+        dragging = dy > 0 && Math.abs(dy) > Math.abs(dx) * 1.2 && !editing && (onHandle || atTop);
+        if (dragging) { sheet.style.animation = "none"; base = offset; startY = touch.clientY; }
+      }
+      if (!dragging) return;
+      if (event.cancelable) event.preventDefault();
+      const raw = base + (touch.clientY - startY);
+      offset = raw >= 0 ? raw : -rubberBand(-raw, sheetHeight(sheet));
+      history.push({ y: touch.clientY, t: event.timeStamp });
+      if (history.length > 6) history.shift();
+      paintSheet(sheet, scrim, offset);
+    }, { passive: false });
+    const release = (event) => {
+      if (!dragging) return;
+      dragging = false;
+      // Conta solo gli ultimi 100 ms: se il dito si e' fermato prima di sollevarsi, la velocita' e' zero.
+      const recent = history.filter((point) => event.timeStamp - point.t <= 100);
+      const first = recent[0];
+      const last = recent[recent.length - 1];
+      const velocity = first && last && last.t > first.t ? ((last.y - first.y) / (last.t - first.t)) * 1000 : 0;
+      const height = sheetHeight(sheet);
+      if (offset + projectMotion(velocity) > height * 0.5 && velocity > -200) {
+        slideSheetOut(sheet, scrim, finish, offset, velocity);
+        return;
+      }
+      stop = springAnimate({
+        from: offset, to: 0, velocity, response: 0.34, damping: 0.78,
+        onUpdate: (y) => { offset = y; paintSheet(sheet, scrim, y); },
+        onDone: () => { offset = 0; stop = null; paintSheet(sheet, scrim, 0); },
+      });
+    };
+    sheet.addEventListener("touchend", release, { passive: true });
+    sheet.addEventListener("touchcancel", release, { passive: true });
+  }
   function closeHealthSheet() {
     timerSheetRefresh = null;
     if (!healthSheet) return;
@@ -894,27 +1018,16 @@
     const grabber = node("div", "sheet-grabber");
     const heading = node("div", "health-sheet-heading");
     heading.append(node("h2", "", label));
-    const dismiss = button("", "sheet-icon", closeHealthSheet);
+    const dismiss = button("", "sheet-icon", () => slideSheetOut(sheet, overlay, closeHealthSheet));
     dismiss.append(icon("close", 19));
     dismiss.setAttribute("aria-label", "Chiudi dettagli");
     heading.append(dismiss);
     sheet.append(grabber, heading, card);
     overlay.append(sheet);
     overlay.addEventListener("click", (event) => {
-      if (event.target === overlay) closeHealthSheet();
+      if (event.target === overlay) slideSheetOut(sheet, overlay, closeHealthSheet);
     });
-    let startY = 0;
-    let startX = 0;
-    let canDismiss = false;
-    sheet.addEventListener("touchstart", (event) => {
-      startY = event.touches[0].clientY;
-      startX = event.touches[0].clientX;
-      canDismiss = sheet.scrollTop < 2 && !event.target.closest("input, textarea, button, label");
-    }, { passive: true });
-    sheet.addEventListener("touchend", (event) => {
-      const dy = event.changedTouches[0].clientY - startY;
-      if (canDismiss && dy > 80 && dy > Math.abs(event.changedTouches[0].clientX - startX) * 1.5) closeHealthSheet();
-    }, { passive: true });
+    enableSheetDrag(sheet, { scrollEl: sheet, scrim: overlay, finish: closeHealthSheet });
     document.querySelector(".app-shell").append(overlay);
     healthSheet = overlay;
     moveFocus(dismiss);
@@ -1002,7 +1115,7 @@
     sheet.setAttribute("aria-label", exercise.name);
     sheet.append(node("div", "sheet-grabber"));
     const top = node("div", "sheet-top");
-    const close = button("", "sheet-icon", closeExerciseSheet);
+    const close = button("", "sheet-icon", () => slideSheetOut(sheet, null, closeExerciseSheet));
     close.append(icon("close", 20));
     close.setAttribute("aria-label", "Chiudi esercizio");
     const progress = node("div", "sheet-progress");
@@ -1043,6 +1156,7 @@
     card.sheetData.onUpdate = refreshDone;
     refreshDone();
     sheet.append(top, scroll, bottom);
+    enableSheetDrag(sheet, { scrollEl: scroll, scrim: null, finish: closeExerciseSheet });
     onHorizontalSwipe(sheet, { onRight: closeExerciseSheet, edgeOnly: true });
     onHorizontalSwipe(sheet, {
       skipEdge: true,
@@ -4101,8 +4215,15 @@
       return `${health.water[dateKey()] || 0}/${health.goals.water} oggi`;
     };
     const close = () => {
+      if (menu.hidden) return;
+      menu.classList.add("is-closing");
+      scrim.classList.add("is-closing");
+      window.setTimeout(() => {
+      menu.classList.remove("is-closing");
+      scrim.classList.remove("is-closing");
       menu.hidden = true;
       scrim.hidden = true;
+      }, 150);
       fab.classList.remove("is-open");
       fab.setAttribute("aria-expanded", "false");
     };
@@ -4143,7 +4264,24 @@
     navButtons.forEach((nav) => nav.addEventListener("click", close));
   }
 
+  // Curva a molla critica (senza rimbalzo) per le animazioni CSS dei fogli e dei menu; ricavata dalla stessa molla di springAnimate.
+  function installSpringEasing() {
+    try {
+      if (!(window.CSS && CSS.supports("animation-timing-function", "linear(0, 1)"))) return;
+      const omega = 2 * Math.PI / 0.32;
+      const points = [];
+      for (let i = 0; i <= 20; i += 1) {
+        const time = (i / 20) * (8 / omega);
+        points.push((1 - (1 + omega * time) * Math.exp(-omega * time)).toFixed(4));
+      }
+      document.documentElement.style.setProperty("--ease-spring", `linear(${points.join(", ")})`);
+    } catch (error) { /* si usa la curva di ripiego */ }
+    // Safari applica :active solo se esiste un listener di tocco: cosi' il feedback parte alla pressione.
+    document.addEventListener("touchstart", () => {}, { passive: true });
+  }
+
   async function start() {
+    installSpringEasing();
     showDailyQuote();
     fitViewport();
     let raw = null;

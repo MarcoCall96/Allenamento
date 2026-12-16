@@ -1652,3 +1652,29 @@ html, body, * { touch-action: manipulation; }
 .app-shell:has(.exercise-sheet) .quick-fab, .app-shell:has(.health-overlay) .quick-fab, .app-shell:has(.exercise-sheet) .quick-menu { display: none; }
 .app-shell > .rest-timer-dock { left: calc(50% - var(--grp) / 2); right: auto; margin-inline: 0; width: calc(var(--grp) - var(--fab) - var(--nav-gap)); max-width: none; }
 .app-shell > .rest-timer-dock { left: calc(50% - var(--grp) / 2 + 12px); width: calc(var(--grp) - var(--fab) - var(--nav-gap) - 24px); }
+
+/* v81: movimento a molla (fogli e menu), meno vetro sopra vetro */
+.exercise-sheet, .health-sheet { animation: sheet-in .46s var(--ease-spring, cubic-bezier(.22,1,.36,1)) both; will-change: transform; }
+@keyframes sheet-in { from { transform: translate3d(0, 100%, 0); } to { transform: none; } }
+.health-overlay { background: rgba(0,0,0,calc(.67 * var(--scrim, 1))); animation: fade-in .3s ease-out both; }
+.health-overlay, .exercise-sheet { overscroll-behavior: contain; }
+.sheet-grabber { cursor: grab; touch-action: none; }
+.sheet-top, .health-sheet-heading { touch-action: none; }
+.quick-menu { animation: quick-in .36s var(--ease-spring, cubic-bezier(.22,1,.36,1)) both; }
+@keyframes quick-in { from { opacity: 0; transform: scale(.82) translateY(10px); } to { opacity: 1; transform: none; } }
+.quick-menu.is-closing { animation: quick-out .15s ease-in both; }
+.quick-scrim.is-closing { animation: fade-out .15s ease-in both; }
+@keyframes quick-out { to { opacity: 0; transform: scale(.9) translateY(6px); } }
+@keyframes fade-out { to { opacity: 0; } }
+.quick-fab { transition: transform .2s var(--ease-spring, ease-out), box-shadow .25s ease; }
+.quick-fab:active { transform: scale(.92); }
+
+/* Superfici chiare mai una sopra l'altra: i pulsanti dentro un vetro non sfocano a loro volta; timer e menu sono scuri e compatti */
+.secondary-button, .day-pill, .week-dot, .add-set-button, .tile-action, .danger-button, .timer-control, .icon-button, .sheet-icon, .chip {
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+.sheet-bottom .rest-timer-dock, .health-sheet .sheet-tile, .exercise-sheet .sheet-tile { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.app-shell > .rest-timer-dock { background: rgba(16,17,21,.94); }
+.quick-menu { background: rgba(14,15,18,.94); }
+@media (prefers-reduced-motion: reduce) { .exercise-sheet, .health-sheet, .quick-menu, .quick-scrim { animation: none !important; } }
+@media (prefers-reduced-transparency: reduce) { .bottom-nav, .quick-menu, .topbar { -webkit-backdrop-filter: none; backdrop-filter: none; background: #14151a; } }
