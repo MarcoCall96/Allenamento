@@ -1,12 +1,12 @@
 "use strict";
 
-const CACHE = "app-palestra-v79";
+const CACHE = "app-palestra-v80";
 const CORE = [
   "./",
   "./index.html",
-  "./styles.css?v=79",
-  "./liquid-glass.css?v=79",
-  "./app.js?v=79",
+  "./styles.css?v=80",
+  "./liquid-glass.css?v=80",
+  "./app.js?v=80",
   "./scheda-iniziale.json",
   "./manifest.webmanifest",
 ];

@@ -31,9 +31,9 @@
   <link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="./assets/splash/splash-750x1334.png">
   <link rel="apple-touch-startup-image" media="(device-width: 320px) and (device-height: 568px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="./assets/splash/splash-640x1136.png">
   <!-- splash-ios:end -->
-  <link rel="stylesheet" href="./styles.css?v=79">
-  <link rel="stylesheet" href="./liquid-glass.css?v=79">
-  <script defer src="./app.js?v=79"></script>
+  <link rel="stylesheet" href="./styles.css?v=80">
+  <link rel="stylesheet" href="./liquid-glass.css?v=80">
+  <script defer src="./app.js?v=80"></script>
 </head>
 <body>
   <div class="device-frame">
@@ -90,6 +90,11 @@
         <span>Altro</span>
       </button>
     </nav>
+    <div class="quick-scrim" hidden></div>
+    <div class="quick-menu" id="quick-menu" role="menu" aria-label="Azioni rapide" hidden></div>
+    <button type="button" class="quick-fab" id="quick-fab" aria-label="Azioni rapide" aria-haspopup="menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+    </button>
   </div>
   </div>
 </body>

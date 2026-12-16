@@ -4052,6 +4052,7 @@
     }
     main.append(box);
     document.querySelector(".bottom-nav").hidden = true;
+    document.querySelector(".quick-fab").hidden = true;
     document.querySelector(".bottom-scrim").hidden = true;
   }
 
@@ -4087,6 +4088,59 @@
     const error = validatePlan(plan);
     if (error) throw new Error(error);
     return plan;
+  }
+
+  // Pulsante "+" accanto alla barra: azioni rapide da qualsiasi schermata
+  function setupQuickActions() {
+    const fab = document.getElementById("quick-fab");
+    const menu = document.getElementById("quick-menu");
+    const scrim = document.querySelector(".quick-scrim");
+    if (!fab || !menu || !scrim) return;
+    const waterLabel = () => {
+      const health = ensureHealth();
+      return `${health.water[dateKey()] || 0}/${health.goals.water} oggi`;
+    };
+    const close = () => {
+      menu.hidden = true;
+      scrim.hidden = true;
+      fab.classList.remove("is-open");
+      fab.setAttribute("aria-expanded", "false");
+    };
+    const row = (name, label, sub, action, keepOpen = false) => {
+      const item = button("", "quick-item", () => {
+        if (!keepOpen) close();
+        action(item);
+      });
+      item.setAttribute("role", "menuitem");
+      const text = node("span", "quick-text");
+      text.append(node("b", "", label), node("small", "", sub));
+      item.append(icon(name, 20), text);
+      return item;
+    };
+    const open = () => {
+      closeHealthSheet();
+      menu.replaceChildren(
+        row("water", "+1 bicchiere d'acqua", waterLabel(), (item) => {
+          const health = ensureHealth();
+          const today = dateKey();
+          health.water[today] = Math.min(100, (health.water[today] || 0) + 1);
+          persist();
+          item.querySelector("small").textContent = `✓ ${waterLabel()}`;
+          if (homeTilesRefresh && currentScreen === "home") homeTilesRefresh();
+        }, true),
+        row("weight", "Peso di oggi", "Registra o modifica", () => openHealthSheet(weightCard(), "Peso")),
+        row("steps", "Passi", "Aggiorna il conteggio", () => openHealthSheet(stepsCard(), "Passi")),
+        row("supplement", "Integratori", "Segna quelli presi", () => setScreen("more")),
+      );
+      menu.hidden = false;
+      scrim.hidden = false;
+      fab.classList.add("is-open");
+      fab.setAttribute("aria-expanded", "true");
+    };
+    fab.addEventListener("click", () => (menu.hidden ? open() : close()));
+    scrim.addEventListener("click", close);
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !menu.hidden) close(); });
+    navButtons.forEach((nav) => nav.addEventListener("click", close));
   }
 
   async function start() {
@@ -4139,6 +4193,7 @@
     }
     ensureSelection();
     ensureHealth();
+    setupQuickActions();
     await loadIllustrations();
     navButtons.forEach((nav) => nav.addEventListener("click", () => setScreen(nav.dataset.screen)));
     fitViewport();
