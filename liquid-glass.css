@@ -1678,3 +1678,34 @@ html, body, * { touch-action: manipulation; }
 .quick-menu { background: rgba(14,15,18,.94); }
 @media (prefers-reduced-motion: reduce) { .exercise-sheet, .health-sheet, .quick-menu, .quick-scrim { animation: none !important; } }
 @media (prefers-reduced-transparency: reduce) { .bottom-nav, .quick-menu, .topbar { -webkit-backdrop-filter: none; backdrop-filter: none; background: #14151a; } }
+
+/* v82: ultimi secondi del recupero - arancione da 00:15 a 00:06, rosso da 00:05 a 00:00, con lampeggio */
+.rest-timer-dock[data-urgent="1"] { --alert: #ff9a3c; }
+.rest-timer-dock[data-urgent="2"], .rest-timer-dock[data-state="finished"] { --alert: #ff4d4d; }
+.rest-timer-dock[data-urgent="1"] .rest-timer-label, .rest-timer-dock[data-urgent="1"] .rest-timer-value,
+.rest-timer-dock[data-urgent="2"] .rest-timer-label, .rest-timer-dock[data-urgent="2"] .rest-timer-value,
+.rest-timer-dock[data-state="finished"] .rest-timer-label, .rest-timer-dock[data-state="finished"] .rest-timer-value { color: var(--alert); }
+.rest-timer-dock[data-urgent="1"]::after, .rest-timer-dock[data-urgent="2"]::after, .rest-timer-dock[data-state="finished"]::after {
+  background: linear-gradient(to right, var(--alert) calc(var(--timer-ratio, 0) * 100%), rgba(255,255,255,.14) 0);
+}
+.rest-timer-dock[data-state="finished"]::after { background: var(--alert); }
+.rest-timer-dock[data-urgent="1"] .rest-timer-status, .rest-timer-dock[data-urgent="2"] .rest-timer-status, .rest-timer-dock[data-state="finished"] .rest-timer-status {
+  background: color-mix(in srgb, var(--alert) 18%, transparent); color: var(--alert);
+}
+.rest-timer-dock[data-urgent="1"], .rest-timer-dock[data-urgent="2"] { animation: none; }
+.rest-timer-dock[data-urgent="1"] .rest-timer-value, .rest-timer-dock[data-urgent="1"] .rest-timer-label { animation: blink-warn 1s steps(1, end) infinite; }
+.rest-timer-dock[data-urgent="2"] .rest-timer-value, .rest-timer-dock[data-urgent="2"] .rest-timer-label { animation: blink-alert .5s steps(1, end) infinite; }
+.rest-timer-dock[data-urgent="1"] { box-shadow: inset 0 0 0 1px rgba(255,154,60,.55), 0 0 22px rgba(255,154,60,.28); }
+.rest-timer-dock[data-urgent="2"] { box-shadow: inset 0 0 0 1px rgba(255,77,77,.65), 0 0 26px rgba(255,77,77,.38); animation: pulse-red .5s steps(1, end) infinite; }
+.rest-timer-dock[data-state="finished"] { box-shadow: inset 0 0 0 1px rgba(255,77,77,.65), 0 0 22px rgba(255,77,77,.3); }
+@keyframes blink-warn { 0%, 59% { opacity: 1; } 60%, 100% { opacity: .35; } }
+@keyframes blink-alert { 0%, 49% { opacity: 1; } 50%, 100% { opacity: .25; } }
+@keyframes pulse-red { 0%, 49% { background-color: rgba(255,77,77,.16); } 50%, 100% { background-color: rgba(16,17,21,.94); } }
+.timer-sheet-card[data-urgent="1"] { --tc: #ff9a3c; }
+.timer-sheet-card[data-urgent="2"], .timer-sheet-card[data-state="finished"] { --tc: #ff4d4d; }
+.timer-sheet-card[data-urgent="1"] .timer-sheet-value { animation: blink-warn 1s steps(1, end) infinite; }
+.timer-sheet-card[data-urgent="2"] .timer-sheet-value { animation: blink-alert .5s steps(1, end) infinite; }
+.timer-sheet-card[data-urgent="1"] .timer-sheet-track span, .timer-sheet-card[data-urgent="2"] .timer-sheet-track span { background: var(--tc); }
+@media (prefers-reduced-motion: reduce) {
+  .rest-timer-dock[data-urgent] .rest-timer-value, .rest-timer-dock[data-urgent] .rest-timer-label, .rest-timer-dock[data-urgent="2"], .timer-sheet-card[data-urgent] .timer-sheet-value { animation: none !important; }
+}

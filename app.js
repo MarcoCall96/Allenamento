@@ -668,7 +668,8 @@
       ? (active.running ? "In corso" : (active.finished ? "Terminato" : "In pausa"))
       : "Pronto";
     restTimerDock.dataset.state = active ? (active.running ? "running" : (active.finished ? "finished" : "paused")) : "idle";
-    restTimerDock.dataset.urgent = active && active.running && remaining <= 10 ? "1" : "0";
+    // 15-6 s arancione, 5-0 s rosso (lampeggiano); a recupero finito resta rosso fisso.
+    restTimerDock.dataset.urgent = active && active.running && remaining > 0 && remaining <= 15 ? (remaining <= 5 ? "2" : "1") : "0";
     const timerLabel = restTimerDock.querySelector(".rest-timer-label");
     if (timerLabel) timerLabel.textContent = active && active.finished ? "TERMINATO" : "RECUPERO";
     restTimerToggle.disabled = !duration;
